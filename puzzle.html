@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Camera Puzzle</title>
+    <!-- Import MediaPipe for Hand Tracking -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- Import a modern Google Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --ui-color: rgba(255, 255, 255, 0.9);
+            --primary-gradient: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+            --accent-gradient: linear-gradient(135deg, #f6d365 0%, #fda085 100%);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            background-color: var(--bg-color);
+            background-image: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+            overflow: hidden;
+            font-family: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
+            touch-action: none;
+        }
+
+        #app {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* --- Camera View --- */
+        #camera-view {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #000;
+            z-index: 10;
+            transition: opacity 0.4s ease;
+        }
+
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror camera for front-facing gesture control */
+        }
+
+        /* Vignette effect for camera */
+        #camera-view::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at center, transparent 40%, rgba(0,0,0,0.6) 100%);
+            pointer-events: none;
+            z-index: 11;
+        }
+
+        /* Modern Capture Button */
+        #capture-btn {
+            position: absolute;
+            bottom: 50px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 84px;
+            height: 84px;
+            border-radius: 50%;
+            background-color: rgba(255, 255, 255, 0.15);
+            border: 4px solid rgba(255, 255, 255, 0.8);
+            outline: none;
+            cursor: pointer;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(8px);
+            z-index: 12;
+            transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        #capture-btn::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 58px;
+            height: 58px;
+            background-color: white;
+            border-radius: 50%;
+            box-shadow: 0 0 15px rgba(255, 255, 255, 0.5);
+            transition: all 0.2s ease;
+        }
+
+        #capture-btn:hover {
+            transform: translateX(-50%) scale(1.05);
+        }
+
+        #capture-btn:active {
+            transform: translateX(-50%) scale(0.92);
+        }
+
+        #capture-btn:active::after {
+            background-color: #e2e8f0;
+            width: 52px;
+            height: 52px;
+        }
+
+        /* --- Puzzle View --- */
+        #puzzle-view {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 5;
+            display: none;
+        }
+
+        #hud {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 24px;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none;
+            z-index: 20;
+        }
+
+        /* Glassmorphism HUD Items */
+        .hud-item {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white;
+            padding: 10px 24px;
+            border-radius: 30px;
+            font-weight: 600;
+            font-size: 18px;
+            letter-spacing: 0.5px;
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .hud-icon {
+            font-size: 20px;
+            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* --- Overlays --- */
+        #win-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 30;
+            opacity: 0;
+            transition: opacity 0.6s ease;
+        }
+
+        .win-content {
+            text-align: center;
+            animation: popIn 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            filter: drop-shadow(0 10px 20px rgba(0,0,0,0.3));
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.8); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        #win-overlay h1 {
+            background: var(--accent-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-size: 48px;
+            font-weight: 700;
+            margin-bottom: 40px;
+            line-height: 1.2;
+            padding: 10px;
+        }
+
+        #new-puzzle-btn {
+            padding: 16px 48px;
+            font-size: 18px;
+            font-weight: 600;
+            font-family: inherit;
+            color: #fff;
+            background: var(--primary-gradient);
+            border: none;
+            border-radius: 40px;
+            cursor: pointer;
+            box-shadow: 0 10px 25px rgba(79, 172, 254, 0.4);
+            transition: all 0.3s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        #new-puzzle-btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 35px rgba(79, 172, 254, 0.5);
+        }
+
+        #new-puzzle-btn:active {
+            transform: translateY(1px);
+            box-shadow: 0 5px 15px rgba(79, 172, 254, 0.4);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* Hand Tracking Virtual Cursor */
+        #hand-cursor {
+            position: absolute;
+            width: 24px;
+            height: 24px;
+            background-color: rgba(255, 255, 255, 0.5);
+            border: 2px solid white;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 9999;
+            transform: translate(-50%, -50%);
+            display: none;
+            box-shadow: 0 0 15px rgba(255, 255, 255, 0.6);
+            transition: background-color 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+        }
+
+        #hand-cursor.pinching {
+            background-color: rgba(79, 172, 254, 0.9);
+            border-color: #00f2fe;
+            transform: translate(-50%, -50%) scale(0.7);
+            box-shadow: 0 0 25px rgba(0, 242, 254, 0.9);
+        }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <!-- Camera View -->
+    <div id="camera-view">
+        <video id="video" autoplay playsinline></video>
+        <button id="capture-btn" aria-label="Capture image"></button>
+    </div>
+
+    <!-- Puzzle View -->
+    <div id="puzzle-view">
+        <div id="hud">
+            <div class="hud-item">
+                <span class="hud-icon">⏱</span> <span id="timer">00:00</span>
+            </div>
+            <div class="hud-item">
+                <span class="hud-icon">🧩</span> <span id="moves">0</span>
+            </div>
+        </div>
+        <canvas id="puzzle-canvas"></canvas>
+        
+        <div id="win-overlay">
+            <div class="win-content">
+                <h1>Masterpiece<br>Completed!</h1>
+                <button id="new-puzzle-btn">
+                    <span>📸</span> New Puzzle
+                </button>
+            </div>
+        </div>
+        
+        <!-- Virtual Hand Cursor -->
+        <div id="hand-cursor"></div>
+    </div>
+</div>
+
+<script>
+    // --- DOM Elements ---
+    const cameraView = document.getElementById('camera-view');
+    const puzzleView = document.getElementById('puzzle-view');
+    const video = document.getElementById('video');
+    const captureBtn = document.getElementById('capture-btn');
+    const canvas = document.getElementById('puzzle-canvas');
+    const ctx = canvas.getContext('2d');
+    const timerEl = document.getElementById('timer');
+    const movesEl = document.getElementById('moves');
+    const winOverlay = document.getElementById('win-overlay');
+    const newPuzzleBtn = document.getElementById('new-puzzle-btn');
+    const handCursor = document.getElementById('hand-cursor');
+
+    // --- State Variables ---
+    let stream = null;
+    let pieces = [];
+    let particles = [];
+    const cols = 4;
+    const rows = 4;
+    let pw, ph, boardOffsetX, boardOffsetY;
+    let overage;
+    
+    let isDragging = false;
+    let selectedPiece = null;
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+    
+    let moves = 0;
+    let timerInterval = null;
+    let startTime = 0;
+    let state = 'camera'; // 'camera', 'playing', 'completed'
+    let animationFrameId = null;
+
+    // --- Hand Tracking Variables ---
+    let handsModel = null;
+    let isPinching = false;
+    let cursorX = window.innerWidth / 2;
+    let cursorY = window.innerHeight / 2;
+    let targetCursorX = cursorX;
+    let targetCursorY = cursorY;
+
+    // --- Initialization & Camera ---
+    async function initCamera() {
+        try {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user' }, // Front camera for tracking
+                audio: false
+            });
+            video.srcObject = stream;
+            
+            // Wait until video has metadata to play smoothly
+            await new Promise(resolve => {
+                video.onloadedmetadata = () => {
+                    video.play();
+                    resolve();
+                };
+            });
+            
+            // Initialize MediaPipe AI Model
+            if (!handsModel) initHandTracking();
+
+        } catch (err) {
+            console.error("Camera access denied or unavailable:", err);
+            alert("Camera access is required to play Camera Puzzle. Please allow permissions and reload.");
+        }
+    }
+
+    // Initialize automatically on load
+    window.addEventListener('load', () => {
+        resizeCanvas();
+        initCamera();
+    });
+
+    window.addEventListener('resize', () => {
+        if (state === 'playing' || state === 'completed') {
+            resizeCanvas();
+            // Basic repositioning protection
+            pieces.forEach(p => {
+                p.x = Math.min(p.x, canvas.width - pw);
+                p.y = Math.min(p.y, canvas.height - ph);
+            });
+        } else {
+            resizeCanvas();
+        }
+    });
+
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+
+    // --- Hand Tracking Logic ---
+    function initHandTracking() {
+        handsModel = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        handsModel.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 0,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+        
+        handsModel.onResults(onHandResults);
+    }
+
+    async function detectHands() {
+        // Keep tracking active while playing, relying on background video feed
+        if (state === 'playing' && video.readyState >= 2) {
+            await handsModel.send({image: video});
+        }
+        requestAnimationFrame(detectHands);
+    }
+
+    function onHandResults(results) {
+        if (state !== 'playing') {
+            handCursor.style.display = 'none';
+            return;
+        }
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            handCursor.style.display = 'block';
+            
+            const landmarks = results.multiHandLandmarks[0];
+            const indexTip = landmarks[8];
+            const thumbTip = landmarks[4];
+
+            // Map hand to screen (mirrored horizontally)
+            targetCursorX = (1 - indexTip.x) * window.innerWidth;
+            targetCursorY = indexTip.y * window.innerHeight;
+
+            // Apply smoothing interpolation to cursor
+            cursorX += (targetCursorX - cursorX) * 0.4;
+            cursorY += (targetCursorY - cursorY) * 0.4;
+
+            handCursor.style.left = `${cursorX}px`;
+            handCursor.style.top = `${cursorY}px`;
+
+            // Detect pinch gesture (distance between thumb and index)
+            const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+            const currentlyPinching = pinchDist < 0.08;
+
+            if (currentlyPinching && !isPinching) {
+                isPinching = true;
+                handCursor.classList.add('pinching');
+                startDrag(cursorX, cursorY); // Use centralized drag fn
+            } else if (!currentlyPinching && isPinching) {
+                isPinching = false;
+                handCursor.classList.remove('pinching');
+                endDrag();
+            }
+
+            // Continuously drag
+            if (isPinching) {
+                doDrag(cursorX, cursorY);
+            }
+        } else {
+            // Hand lost
+            handCursor.style.display = 'none';
+            if (isPinching) {
+                isPinching = false;
+                handCursor.classList.remove('pinching');
+                endDrag();
+            }
+        }
+    }
+
+    // --- Capture & Puzzle Generation ---
+    captureBtn.addEventListener('click', () => {
+        captureAndGenerate();
+    });
+
+    function captureAndGenerate() {
+        if (!video.videoWidth) return;
+
+        // 1. Capture and reverse flip the video frame context (since feed is mirrored)
+        const captureCanvas = document.createElement('canvas');
+        captureCanvas.width = video.videoWidth;
+        captureCanvas.height = video.videoHeight;
+        const capCtx = captureCanvas.getContext('2d');
+        capCtx.translate(captureCanvas.width, 0);
+        capCtx.scale(-1, 1);
+        capCtx.drawImage(video, 0, 0);
+
+        // 2. DO NOT STOP stream - MediaPipe needs it running in the background.
+        
+        // 3. Switch UI
+        cameraView.style.opacity = '0';
+        setTimeout(() => {
+            cameraView.style.pointerEvents = 'none';
+            cameraView.style.zIndex = '-1'; // Push behind puzzle board
+            puzzleView.style.display = 'block';
+        }, 300);
+        
+        state = 'playing';
+
+        // Kick off continuous hand tracking loop
+        detectHands();
+
+        // 4. Calculate Puzzle Dimensions
+        calculateLayout(captureCanvas.width, captureCanvas.height);
+
+        // 5. Generate Pieces
+        generatePieces(captureCanvas);
+
+        // 6. Reset Game Data
+        moves = 0;
+        movesEl.textContent = moves;
+        clearInterval(timerInterval);
+        timerEl.textContent = "00:00";
+        startTime = Date.now();
+        timerInterval = setInterval(updateTimer, 1000);
+        winOverlay.style.display = 'none';
+        winOverlay.style.opacity = '0';
+        particles = [];
+
+        // 7. Start Render Loop
+        if (animationFrameId) cancelAnimationFrame(animationFrameId);
+        render();
+    }
+
+    // --- Puzzle Layout and Generation Logic ---
+    function calculateLayout(imgW, imgH) {
+        const aspect = imgW / imgH;
+        const padding = Math.min(window.innerWidth, window.innerHeight) * 0.15;
+        
+        let drawW = window.innerWidth - padding;
+        let drawH = drawW / aspect;
+
+        if (drawH > window.innerHeight - padding * 1.5) {
+            drawH = window.innerHeight - padding * 1.5;
+            drawW = drawH * aspect;
+        }
+
+        pw = drawW / cols;
+        ph = drawH / rows;
+        overage = Math.min(pw, ph) * 0.3; // Tab extension margin
+
+        boardOffsetX = (window.innerWidth - drawW) / 2;
+        boardOffsetY = (window.innerHeight - drawH) / 2 + 20; // Offset slightly for top HUD
+    }
+
+    function drawEdge(ctx, len, sign) {
+        if (sign === 0) {
+            ctx.lineTo(len, 0);
+        } else {
+            const cs = Math.min(pw, ph) * 0.2; // Tab scale
+            const s = sign;
+            ctx.lineTo(len * 0.35, 0);
+            
+            // Bezier curves to draw the classic interlocking puzzle knob
+            ctx.bezierCurveTo(len * 0.35, s * cs * 0.2, len * 0.4, s * cs * 0.8, len * 0.35, s * cs);
+            ctx.bezierCurveTo(len * 0.3, s * cs * 1.5, len * 0.7, s * cs * 1.5, len * 0.65, s * cs);
+            ctx.bezierCurveTo(len * 0.6, s * cs * 0.8, len * 0.65, s * cs * 0.2, len * 0.65, 0);
+            
+            ctx.lineTo(len, 0);
+        }
+    }
+
+    function buildPiecePath(ctx, w, h, shape) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+
+        // Top
+        drawEdge(ctx, w, shape.top);
+        
+        // Right
+        ctx.translate(w, 0);
+        ctx.rotate(Math.PI / 2);
+        drawEdge(ctx, h, shape.right);
+        ctx.rotate(-Math.PI / 2);
+        ctx.translate(-w, 0);
+
+        // Bottom
+        ctx.translate(w, h);
+        ctx.rotate(Math.PI);
+        drawEdge(ctx, w, shape.bottom);
+        ctx.rotate(-Math.PI);
+        ctx.translate(-w, -h);
+
+        // Left
+        ctx.translate(0, h);
+        ctx.rotate(-Math.PI / 2);
+        drawEdge(ctx, h, shape.left);
+        ctx.rotate(Math.PI / 2);
+        ctx.translate(0, -h);
+    }
+
+    function generatePieces(imgCanvas) {
+        pieces = [];
+        const scaleX = (pw * cols) / imgCanvas.width;
+        const scaleY = (ph * rows) / imgCanvas.height;
+
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                // Determine shapes to interlock
+                let shape = {
+                    top: r === 0 ? 0 : -pieces[(r - 1) * cols + c].shape.bottom,
+                    right: c === cols - 1 ? 0 : (Math.random() > 0.5 ? 1 : -1),
+                    bottom: r === rows - 1 ? 0 : (Math.random() > 0.5 ? 1 : -1),
+                    left: c === 0 ? 0 : -pieces[r * cols + (c - 1)].shape.right
+                };
+
+                // Create offscreen canvas for this individual piece
+                const pCanvas = document.createElement('canvas');
+                pCanvas.width = pw + overage * 2;
+                pCanvas.height = ph + overage * 2;
+                const pCtx = pCanvas.getContext('2d');
+
+                // Shift context to account for tabs expanding outward
+                pCtx.translate(overage, overage);
+                
+                // Draw jigsaw path
+                buildPiecePath(pCtx, pw, ph, shape);
+                
+                pCtx.save();
+                pCtx.clip();
+
+                // Draw the captured image segment correctly scaled
+                pCtx.scale(scaleX, scaleY);
+                pCtx.drawImage(imgCanvas, -c * (pw / scaleX), -r * (ph / scaleY));
+                pCtx.restore();
+
+                // Add subtle inner and outer stroke to pieces
+                pCtx.lineWidth = 2;
+                pCtx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+                pCtx.stroke();
+                pCtx.lineWidth = 1;
+                pCtx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+                pCtx.stroke();
+
+                pieces.push({
+                    c, r,
+                    shape,
+                    img: pCanvas,
+                    // Random scatter origin
+                    x: Math.random() * (window.innerWidth - pw * 1.5),
+                    y: Math.random() * (window.innerHeight - ph * 1.5) + (ph * 0.5),
+                    targetX: boardOffsetX + c * pw,
+                    targetY: boardOffsetY + r * ph,
+                    isLocked: false
+                });
+            }
+        }
+    }
+
+    // --- Interaction Logic (Unified for Mouse/Touch/Hands) ---
+    function getMousePos(e) {
+        if (e.touches && e.touches.length > 0) {
+            return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }
+        return { x: e.clientX, y: e.clientY };
+    }
+
+    function startDrag(x, y) {
+        if (state !== 'playing') return;
+        
+        for (let i = pieces.length - 1; i >= 0; i--) {
+            const p = pieces[i];
+            if (p.isLocked) continue;
+
+            if (x >= p.x && x <= p.x + pw &&
+                y >= p.y && y <= p.y + ph) {
+                
+                isDragging = true;
+                selectedPiece = p;
+                dragOffsetX = x - p.x;
+                dragOffsetY = y - p.y;
+                
+                pieces.splice(i, 1);
+                pieces.push(selectedPiece);
+                break;
+            }
+        }
+    }
+
+    function doDrag(x, y) {
+        if (!isDragging || !selectedPiece) return;
+        selectedPiece.x = x - dragOffsetX;
+        selectedPiece.y = y - dragOffsetY;
+    }
+
+    function endDrag() {
+        if (!isDragging || !selectedPiece) return;
+        
+        const dist = Math.hypot(selectedPiece.x - selectedPiece.targetX, selectedPiece.y - selectedPiece.targetY);
+        const snapTolerance = Math.min(pw, ph) * 0.25;
+
+        if (dist < snapTolerance) {
+            selectedPiece.x = selectedPiece.targetX;
+            selectedPiece.y = selectedPiece.targetY;
+            selectedPiece.isLocked = true;
+        }
+
+        moves++;
+        movesEl.textContent = moves;
+
+        isDragging = false;
+        selectedPiece = null;
+
+        checkWinCondition();
+    }
+
+    function onPointerDown(e) {
+        const pos = getMousePos(e);
+        startDrag(pos.x, pos.y);
+    }
+
+    function onPointerMove(e) {
+        if (!isDragging || !selectedPiece) return;
+        e.preventDefault();
+        const pos = getMousePos(e);
+        doDrag(pos.x, pos.y);
+    }
+
+    function onPointerUp(e) {
+        endDrag();
+    }
+
+    canvas.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('mousemove', onPointerMove);
+    window.addEventListener('mouseup', onPointerUp);
+
+    canvas.addEventListener('touchstart', onPointerDown, { passive: false });
+    window.addEventListener('touchmove', onPointerMove, { passive: false });
+    window.addEventListener('touchend', onPointerUp);
+
+    // --- Game Logic ---
+    function updateTimer() {
+        const elapsed = Math.floor((Date.now() - startTime) / 1000);
+        const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
+        const s = String(elapsed % 60).padStart(2, '0');
+        timerEl.textContent = `${m}:${s}`;
+    }
+
+    function checkWinCondition() {
+        if (pieces.every(p => p.isLocked)) {
+            state = 'completed';
+            clearInterval(timerInterval);
+            triggerConfetti();
+            
+            setTimeout(() => {
+                winOverlay.style.display = 'flex';
+                requestAnimationFrame(() => {
+                    winOverlay.style.opacity = '1';
+                });
+            }, 500);
+        }
+    }
+
+    function triggerConfetti() {
+        const colors = ['#4facfe', '#00f2fe', '#f6d365', '#fda085', '#ffffff'];
+        for (let i = 0; i < 150; i++) {
+            particles.push({
+                x: canvas.width / 2,
+                y: canvas.height / 2,
+                vx: (Math.random() - 0.5) * 30,
+                vy: (Math.random() - 1) * 25,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                size: Math.random() * 10 + 5,
+                rotation: Math.random() * 360,
+                rotSpeed: (Math.random() - 0.5) * 10
+            });
+        }
+    }
+
+    newPuzzleBtn.addEventListener('click', () => {
+        winOverlay.style.opacity = '0';
+        setTimeout(() => {
+            puzzleView.style.display = 'none';
+            // Restore Camera view visibility
+            cameraView.style.pointerEvents = 'auto'; 
+            cameraView.style.zIndex = '10';
+            cameraView.style.opacity = '1';
+            
+            state = 'camera';
+            handCursor.style.display = 'none';
+        }, 500);
+    });
+
+    // --- Rendering Engine ---
+    function render() {
+        if (state === 'camera') return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw refined empty board placeholder
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+        ctx.fillRect(boardOffsetX, boardOffsetY, pw * cols, ph * rows);
+        
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.strokeRect(boardOffsetX, boardOffsetY, pw * cols, ph * rows);
+        ctx.setLineDash([]); // reset
+
+        // Draw locked pieces first (bottom layer)
+        pieces.filter(p => p.isLocked).forEach(drawPiece);
+        
+        // Draw floating pieces
+        pieces.filter(p => !p.isLocked && p !== selectedPiece).forEach(drawPiece);
+        
+        // Draw selected piece on top with larger shadow
+        if (selectedPiece) {
+            drawPiece(selectedPiece, true);
+        }
+
+        // Draw Confetti
+        if (state === 'completed') {
+            particles.forEach((p, index) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.5; // Gravity
+                p.rotation += p.rotSpeed;
+                
+                ctx.save();
+                ctx.translate(p.x + p.size/2, p.y + p.size/2);
+                ctx.rotate(p.rotation * Math.PI / 180);
+                ctx.fillStyle = p.color;
+                ctx.fillRect(-p.size/2, -p.size/2, p.size, p.size);
+                ctx.restore();
+                
+                if (p.y > canvas.height) particles.splice(index, 1);
+            });
+        }
+
+        animationFrameId = requestAnimationFrame(render);
+    }
+
+    function drawPiece(p, isSelected = false) {
+        ctx.save();
+        if (!p.isLocked) {
+            // Floating shadow
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+            ctx.shadowBlur = isSelected ? 25 : 12;
+            ctx.shadowOffsetX = isSelected ? 10 : 5;
+            ctx.shadowOffsetY = isSelected ? 10 : 5;
+        } else {
+            // Very subtle shadow for locked pieces to give depth against the board
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+            ctx.shadowBlur = 2;
+            ctx.shadowOffsetX = 1;
+            ctx.shadowOffsetY = 1;
+        }
+        
+        // Account for the overage translation we did when creating the piece image
+        ctx.drawImage(p.img, p.x - overage, p.y - overage);
+        ctx.restore();
+    }
+</script>
+
+</body>
+</html>
